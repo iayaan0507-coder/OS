@@ -30,8 +30,8 @@ const char *ITEMS[] = {"Snake", "Pong", "Car Dodge", "Reaction", "Alarm",
   "SOS Light", "Screen Flip", "3D Cube", "Music", "Space Flight", "High Scores", "GPS Info", "Compass", "Flappy 3D", "Controls", "Tilt Ball", "Speedometer", "Breathe", "GPS Finder", "Calendar", "Focus 25", "Magic Ball", "Water", "Sync Time", "Moon Phase", "Metronome"};
 enum { SNAKE, PONG, DODGE, REACT, ALARM, STOPW, TIMER, SETTIME, STEPS, SPEED,
   TRIP, HOME, WORLD, LEVEL, COUNTER, DICE, COIN, TORCH, DISCO, SOS, FLIP, CUBE, MUSIC, SPACE, SCORES, GPSINFO, COMPASS, FLAPPY, CTRL, BALL, SPEEDO, BREATHE, GPSFIND, CALENDAR, FOCUS, MAGIC, WATER, SYNC, MOON, METRO, COUNT };
-const int SHOW[] = {SPACE, DODGE, FLAPPY, SNAKE, BALL, SPEEDO, BREATHE, GPSFIND, CALENDAR, FOCUS, MAGIC, HOME, WORLD, SYNC, MOON, METRO, SCORES, MUSIC, GPSINFO,
-                    COMPASS, CUBE, ALARM, STOPW, TIMER};
+const int SHOW[] = {SPACE, DODGE, FLAPPY, SNAKE, BALL, SCORES, MUSIC, GPSFIND,
+                    HOME, WORLD, SYNC, ALARM, STOPW, TIMER};
 const int SHOWN = sizeof(SHOW) / sizeof(SHOW[0]);
 const int CLOCK = -2, MENU = -1;
 
@@ -1008,8 +1008,8 @@ void readMotion() {
     a[i] = v / 16384.0;
   }
   tiltZ += 0.25 * (a[2] - tiltZ);
-  tiltX += 0.25 * (a[0] - tiltX);    // smooth out shaking
-  tiltY += 0.25 * (a[1] - tiltY);
+  tiltX += 0.25 * (a[1] - tiltX);    // smooth out shaking
+  tiltY += 0.25 * (a[0] - tiltY);
   float sum = a[0]*a[0] + a[1]*a[1] + a[2]*a[2];
   static bool high = false;
   static unsigned long last = 0;
