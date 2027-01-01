@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloomberry OS</title>
+<style>
+body{margin:0;padding:16px;font-family:'Trebuchet MS',sans-serif;color:#fff;text-align:center;min-height:100vh;
+background:linear-gradient(-45deg,#ff4e8a,#7b2ff7,#00c6ff,#00d68f);background-size:400% 400%;animation:sky 12s ease infinite}
+@keyframes sky{0%,100%{background-position:0 50%}50%{background-position:100% 50%}}
+.bubble{position:fixed;bottom:-120px;border-radius:50%;background:#ffffff33;animation:up linear infinite;pointer-events:none}
+@keyframes up{to{transform:translateY(-130vh) rotate(360deg)}}
+h1{font-size:64px;margin:10px;letter-spacing:8px}
+.card{position:relative;max-width:560px;margin:16px auto;padding:18px;border-radius:26px;background:#ffffff2e;box-shadow:0 8px 24px #0003}
+button{font-size:22px;font-weight:bold;margin:6px;padding:18px 22px;border:0;border-radius:18px;color:#fff;cursor:pointer;background:#ff7a18;box-shadow:0 5px 0 #0004}
+button:active{transform:translateY(4px);box-shadow:none}
+#apps button:nth-child(4n+1){background:#e91e63}#apps button:nth-child(4n+2){background:#6a3df0}
+#apps button:nth-child(4n+3){background:#009688}
+select,input{font-size:22px;padding:10px;border:0;border-radius:12px;margin:6px;max-width:90%}
+#info{font-size:20px;white-space:pre-line}
+</style></head><body>
+<h1 style="font-size:40px;letter-spacing:2px">&#129744; Bloomberry OS</h1>
+<div class="card"><button onclick="connect()">&#128279; Connect watch</button><div id="info">Not connected</div></div>
+<div class="card"><button onclick="send('left')">&#9664;</button><button onclick="send('press')">PRESS</button><button onclick="send('right')">&#9654;</button><br><button onclick="send('back')">Menu</button></div>
+<div class="card"><h2>Time</h2><button onclick="syncTime()">&#128339; Sync time</button></div>
+<div class="card"><h2>GPS</h2><button onclick="send('gps')">&#128752; GPS on / off</button><button onclick="send('open:11')">&#128506; Show map</button></div>
+<div class="card" id="apps"><h2>Games and tools</h2></div>
+<div class="card"><h2>Jukebox</h2><select id="songs"></select><br><button onclick="send('song:'+songs.value)">&#9654; Play</button><button onclick="send('stop')">Stop</button></div>
+<div class="card"><h2>Quick timer</h2><button onclick="send('timer:1')">1 min</button><button onclick="send('timer:5')">5 min</button><button onclick="send('timer:10')">10 min</button><button onclick="send('timer:25')">25 min</button></div>
+<div class="card"><h2>Message</h2><input id="msg" maxlength="55" placeholder="Say something">
+<button onclick="send('msg:'+msg.value)">Send</button><br><button onclick="send('find')">&#128276; Find my watch</button></div>
+<div class="card"><h2>Light</h2><input type="color" id="col" value="#ff0088" oninput="colour=this.value"><button onclick="send('rgb:'+col.value.slice(1))">On</button><button onclick="send('rgboff')">Off</button></div>
+<div class="card"><h2>Alarm</h2><input type="time" id="al" value="07:00"><button onclick="alarmSet(1)">Set</button><button onclick="alarmSet(0)">Off</button></div>
+<script>
+const ID=n=>'7b1e000'+n+'-5c2a-4f6e-9a3d-1c2b3a4d5e6f';
+let cmd,stat,queue=Promise.resolve(),timer,colour;
+for(let i=0;i<14;i++){let b=document.createElement('div'),s=20+Math.random()*90;b.className='bubble';
+b.style.cssText=`width:${s}px;height:${s}px;left:${Math.random()*90}%;animation-duration:${8+Math.random()*12}s;animation-delay:-${Math.random()*12}s`;document.body.prepend(b)}
+[[23,'Space Flight'],[2,'Car Dodge'],[27,'Flappy 3D'],[0,'Snake'],[24,'High Scores'],[22,'Music'],[25,'GPS Info'],[26,'Compass'],[21,'3D Cube'],[29,'Tilt Ball'],[30,'Speedometer'],[31,'Breathe'],[32,'GPS Finder'],[33,'Calendar'],[34,'Focus 25'],[35,'Magic Ball'],[11,'My Map'],[12,'World Clock'],[37,'Sync Time'],[38,'Moon Phase'],[39,'Metronome'],[4,'Alarm'],[5,'Stopwatch'],[6,'Timer']]
+.forEach(([id,name])=>{let b=document.createElement('button');b.textContent=name;b.onclick=()=>send('open:'+id);apps.appendChild(b)});
+['Happy Birthday','Jingle Bells','Fur Elise','Ode to Joy','Twinkle Twinkle',"Mary's Lamb",'Frere Jacques','London Bridge','Row Your Boat','Merry Christmas','Old MacDonald','Yankee Doodle','Silent Night','Amazing Grace','When the Saints']
+.forEach((n,i)=>songs.add(new Option((i+1)+'. '+n,i)));
+function syncTime(){const d=new Date();send('time:'+Math.floor(d/1000-d.getTimezoneOffset()*60))}
+function run(job){queue=queue.then(job).catch(e=>info.textContent='Problem: '+e.message);return queue}
+function send(t){if(!cmd){info.textContent='Press Connect first';return}run(()=>cmd.writeValue(new TextEncoder().encode(t)))}
+function alarmSet(on){send('alarm:'+al.value+':'+on)}
+async function connect(){
+ if(!navigator.bluetooth){info.textContent='Use Chrome or Edge on a laptop or Android phone';return}
+ try{
+  const pin=prompt('Watch PIN');
+  const dev=await navigator.bluetooth.requestDevice({filters:[{services:[ID(1)]}]});
+  const service=await (await dev.gatt.connect()).getPrimaryService(ID(1));
+  cmd=await service.getCharacteristic(ID(2));stat=await service.getCharacteristic(ID(3));
+  send('pin:'+pin);
+  const d=new Date();send('time:'+Math.floor(d/1000-d.getTimezoneOffset()*60));
+  clearInterval(timer);timer=setInterval(()=>run(async()=>info.textContent=new TextDecoder().decode(await stat.readValue())),1500);
+  dev.addEventListener('gattserverdisconnected',()=>{clearInterval(timer);cmd=null;info.textContent='Disconnected'});
+ }catch(e){info.textContent='Could not connect: '+e.message}
+}
+</script></body></html>
