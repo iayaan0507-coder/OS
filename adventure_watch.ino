@@ -27,11 +27,11 @@ Preferences prefs;
 const char *ITEMS[] = {"Snake", "Pong", "Car Dodge", "Reaction", "Alarm",
   "Stopwatch", "Timer", "Set Time", "Steps", "GPS Speed", "Trip", "My Map",
   "World Clock", "Level", "Counter", "Dice", "Coin Toss", "Torch", "Disco",
-  "SOS Light", "Screen Flip", "3D Cube", "Music", "Space Flight", "High Scores", "GPS Info", "Compass", "Flappy 3D", "Controls", "Tilt Ball", "Speedometer", "Breathe", "GPS Finder", "Calendar", "Focus 25", "Magic Ball", "Water", "Sync Time", "Moon Phase", "Metronome", "Tilt Setup", "Tilt Maze", "Find Phone", "Save Place", "Settings", "My Note", "Arrow Guide"};
+  "SOS Light", "Screen Flip", "3D Cube", "Music", "Space Flight", "High Scores", "GPS Info", "Compass", "Flappy 3D", "Controls", "Tilt Ball", "Speedometer", "Breathe", "GPS Finder", "Calendar", "Focus 25", "Magic Ball", "Water", "Sync Time", "Moon Phase", "Metronome", "Tilt Setup", "Tilt Maze", "Find Phone", "Save Place", "Settings", "My Note", "Arrow Guide", "SOS Screen", "Treasure Hunt", "Habits", "Watch Face", "My Pet"};
 enum { SNAKE, PONG, DODGE, REACT, ALARM, STOPW, TIMER, SETTIME, STEPS, SPEED,
-  TRIP, HOME, WORLD, LEVEL, COUNTER, DICE, COIN, TORCH, DISCO, SOS, FLIP, CUBE, MUSIC, SPACE, SCORES, GPSINFO, COMPASS, FLAPPY, CTRL, BALL, SPEEDO, BREATHE, GPSFIND, CALENDAR, FOCUS, MAGIC, WATER, SYNC, MOON, METRO, TILTSET, MAZE, PHONE, PLACES, SETTINGS, NOTE, ARROW, COUNT };
+  TRIP, HOME, WORLD, LEVEL, COUNTER, DICE, COIN, TORCH, DISCO, SOS, FLIP, CUBE, MUSIC, SPACE, SCORES, GPSINFO, COMPASS, FLAPPY, CTRL, BALL, SPEEDO, BREATHE, GPSFIND, CALENDAR, FOCUS, MAGIC, WATER, SYNC, MOON, METRO, TILTSET, MAZE, PHONE, PLACES, SETTINGS, NOTE, ARROW, HELP, HUNT, HABIT, FACE, PET, COUNT };
 const int SHOW[] = {SPACE, DODGE, FLAPPY, SNAKE, BALL, MAZE, SCORES, MUSIC, GPSFIND,
-                    HOME, ARROW, PLACES, WORLD, NOTE, SETTINGS, SYNC, ALARM, STOPW, TIMER, PHONE, TILTSET};
+                    HOME, ARROW, PLACES, WORLD, NOTE, SETTINGS, SYNC, ALARM, STOPW, TIMER, FACE, PET, HABIT, HUNT, HELP, PHONE, TILTSET};
 const int SHOWN = sizeof(SHOW) / sizeof(SHOW[0]);
 const int CLOCK = -2, MENU = -1;
 
@@ -61,6 +61,13 @@ double placeLat[3], placeLng[3];
 int place = 0, setting = 0, bright = 2, played = 0, bestMaze = 0;
 String owner, memo;
 unsigned long mazeStart = 0, savedAt = 0;
+const char *HABITS[] = {"Reading", "Exercise", "Study"};
+const char *FACES[] = {"Digital", "Analog", "Blueberry"};
+int habit = 0, streak[3], face = 0, happy = 60, clearClicks = 0;
+long habitDay[3];
+double goldLat = 0, goldLng = 0;
+bool sosOn = false;
+unsigned long shakeAt = 0, feedAt = 0;
 bool gpsOn = true, beating = false;
 unsigned long gpsSince = 0, focusEnd = 0, syncedAt = 0;
 int monthShift = 0, answer = 0, bpmSet = 100;
@@ -377,6 +384,36 @@ void savePlace() {
   play(3000, 150);
 }
 
+long today() { return nowT().unixtime() / 86400; }
+
+void saveTreasure(double la, double ln) {
+  goldLat = la;
+  goldLng = ln;
+  prefs.putDouble("gla", la);
+  prefs.putDouble("gln", ln);
+}
+
+void extraPress() {
+  if (app == HELP) {
+    sosOn = !sosOn;
+    light = sosOn ? 3 : 0;
+  } else if (app == HUNT && goldLat == 0 && gps.location.isValid()) {
+    saveTreasure(gps.location.lat(), gps.location.lng());
+    play(3000, 200);
+  } else if (app == HABIT && timeOk && habitDay[habit] != today()) {
+    streak[habit] = habitDay[habit] == today() - 1 ? streak[habit] + 1 : 1;
+    habitDay[habit] = today();
+    prefs.putInt(("st" + String(habit)).c_str(), streak[habit]);
+    prefs.putLong(("hd" + String(habit)).c_str(), habitDay[habit]);
+    play(3000, 150);
+  } else if (app == PET) {
+    happy = min(100, happy + 10);
+    feedAt = millis();
+    prefs.putInt("happy", happy);
+    play(1500, 80);
+  }
+}
+
 void press() {
   if (app == CLOCK) app = MENU;
   else if (app == MENU) openApp(SHOW[sel]);
@@ -384,6 +421,7 @@ void press() {
   else if (app == FOCUS) focusEnd = focusEnd ? 0 : millis() + 25 * 60000UL;
   else if (app == MAGIC) answer = random(6);
   else if (app == SYNC) syncFromGps();
+  else if (app >= HELP) extraPress();
   else if (app == TILTSET) tiltSetupPress();
   else if (app == PHONE) phoneUntil = millis() < phoneUntil ? 0 : millis() + 15000;
   else if (app == METRO) beating = !beating;
@@ -439,6 +477,11 @@ void turned(int t) {
   else if (app == MENU) { sel = wrap(sel + t, SHOWN); slide = t > 0 ? 16 : -16; }
   else if (app == CALENDAR) monthShift = constrain(monthShift + t, -12, 12);
   else if (app == PLACES) place = wrap(place + t, 3);
+  else if (app == HABIT) habit = wrap(habit + t, 3);
+  else if (app == FACE) { face = wrap(face + t, 3); prefs.putInt("face", face); }
+  else if (app == HUNT && goldLat != 0) {       // 3 clicks removes it
+    if (++clearClicks >= 3) { saveTreasure(0, 0); clearClicks = 0; }
+  }
   else if (app == SETTINGS) setting = wrap(setting + t, 2);
   else if (app == HOME) zoom = constrain(zoom + t, 0, 5);
   else if (app == MUSIC) { song = wrap(song + t, SONG_COUNT); note = -1; }
@@ -710,6 +753,55 @@ void ship(int x, int y) {
   int flame = 2 + random(0, 4);
   oled.drawVLine(x - 2, y + 4, flame);
   oled.drawVLine(x + 2, y + 4, flame);
+}
+
+// analogue and blueberry clock faces
+void clockFace(DateTime n, int style) {
+  char t[12];
+  if (style == 1) {
+    oled.drawCircle(64, 32, 31);
+    for (int i = 0; i < 12; i++) {
+      float a = i * PI / 6;
+      oled.drawLine(64 + 27 * sin(a), 32 - 27 * cos(a), 64 + 30 * sin(a), 32 - 30 * cos(a));
+    }
+    float h = (n.hour() % 12 + n.minute() / 60.0) * PI / 6;
+    float m = n.minute() * PI / 30, sec = n.second() * PI / 30;
+    oled.drawLine(64, 32, 64 + 15 * sin(h), 32 - 15 * cos(h));
+    oled.drawLine(65, 32, 65 + 15 * sin(h), 32 - 15 * cos(h));
+    oled.drawLine(64, 32, 64 + 23 * sin(m), 32 - 23 * cos(m));
+    oled.drawDisc(64 + 27 * sin(sec), 32 - 27 * cos(sec), 1);
+    oled.drawDisc(64, 32, 2);
+  } else {
+    shadedBerry(24, 34, 18);
+    snprintf(t, sizeof(t), "%02d:%02d", n.hour(), n.minute());
+    oled.setFont(u8g2_font_logisoso24_tr);
+    oled.drawStr(50, 44, t);
+    oled.setFont(u8g2_font_6x12_tr);
+    oled.drawStr(58, 60, "Bloomberry");
+  }
+}
+
+void drawPet() {
+  if (shakeAt && millis() - shakeAt < 1500) happy = 100;
+  static unsigned long hungry = 0;
+  if (millis() - hungry > 60000) { hungry = millis(); happy = max(0, happy - 2); }
+  int y = 34 + ((happy > 50 && (millis() / 300) % 2) ? -2 : 0);
+  oled.drawCircle(64, y, 20);
+  oled.drawEllipse(73, y - 23, 7, 3);                  // leaf
+  oled.drawLine(64, y - 20, 68, y - 23);
+  int look = constrain((int)(tiltX * 6), -3, 3);
+  for (int side = -1; side <= 1; side += 2) {
+    oled.drawCircle(64 + side * 8, y - 5, 5);
+    oled.drawDisc(64 + side * 8 + look, y - 5, 2);
+  }
+  if (millis() - feedAt < 800) oled.drawDisc(64, y + 9, 4);
+  else if (happy > 50) oled.drawCircle(64, y + 6, 6, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
+  else if (happy > 20) oled.drawHLine(58, y + 10, 13);
+  else oled.drawCircle(64, y + 13, 6, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT);
+  oled.drawFrame(2, 12, 7, 50);                        // happiness bar
+  oled.drawBox(2, 62 - happy / 2, 7, happy / 2);
+  oled.drawStr(0, 9, "My Pet");
+  oled.drawStr(92, 62, "Feed");
 }
 
 void draw() {
@@ -1011,6 +1103,73 @@ void draw() {
     oled.sendBuffer();
     return;
   }
+  if (app == HELP) {
+    char t[28];
+    if (sosOn && (millis() / 500) % 2) oled.drawFrame(0, 0, 128, 64);
+    center("SOS - I NEED HELP", 12);
+    if (gps.location.isValid()) {
+      snprintf(t, sizeof(t), "Lat  %.5f", gps.location.lat());
+      center(t, 28);
+      snprintf(t, sizeof(t), "Long %.5f", gps.location.lng());
+      center(t, 41);
+    } else center("No GPS location yet", 34);
+    center(sosOn ? "Press to stop" : "Press for alarm", 58);
+    oled.sendBuffer();
+    return;
+  }
+  if (app == HUNT) {
+    char t[28];
+    center("TREASURE HUNT", 10);
+    if (!gps.location.isValid()) center("Waiting for GPS", 36);
+    else if (goldLat == 0) center("Press to hide it", 36);
+    else {
+      double m = TinyGPSPlus::distanceBetween(gps.location.lat(),
+                 gps.location.lng(), goldLat, goldLng);
+      snprintf(t, sizeof(t), "%.0f m", m);
+      center(m < 8 ? "FOUND IT!" : t, 32);
+      center(m < 25 ? "Very hot!" : m < 100 ? "Warm" : "Cold", 46);
+      center("Turn 3x: new hunt", 62);
+      static unsigned long beep = 0;               // faster when closer
+      unsigned long gap = constrain((long)(m * 20), 200L, 3000L);
+      if (millis() - beep > gap) { beep = millis(); play(2500, 60); }
+    }
+    oled.sendBuffer();
+    return;
+  }
+  if (app == HABIT) {
+    center("HABITS", 10);
+    for (int i = 0; i < 3; i++) {
+      char t[28];
+      bool done = timeOk && habitDay[i] == today();
+      int run = timeOk && today() - habitDay[i] <= 1 ? streak[i] : 0;
+      snprintf(t, sizeof(t), "%c %-9s %s %d", i == habit ? '>' : ' ', HABITS[i],
+               done ? "[x]" : "[ ]", run);
+      oled.drawStr(0, 26 + i * 13, t);
+    }
+    if (!timeOk) center("Set the time first", 63);
+    oled.sendBuffer();
+    return;
+  }
+  if (app == FACE) {
+    clockFace(nowT(), face == 0 ? 2 : face);
+    if (face == 0) {                        // preview of the digital face
+      oled.clearBuffer();
+      center("12:34", 36);
+    }
+    oled.drawStr(0, 9, FACES[face]);
+    oled.sendBuffer();
+    return;
+  }
+  if (app == PET) {
+    drawPet();
+    oled.sendBuffer();
+    return;
+  }
+  if (app == CLOCK && face > 0 && timeOk && !ringing) {
+    clockFace(nowT(), face);
+    oled.sendBuffer();
+    return;
+  }
   if (app == PLACES) {
     center("SAVE PLACE", 10);
     center(PLACE[place], 28);
@@ -1224,6 +1383,7 @@ void readMotion() {
   tiltX = signX * raw[axisX];    // smooth out shaking
   tiltY = signY * raw[axisY];
   float sum = a[0]*a[0] + a[1]*a[1] + a[2]*a[2];
+  if (sum > 3.0) shakeAt = millis();
   static bool high = false;
   static unsigned long last = 0;
   if (!high && sum > 1.56 && millis() - last > 300) { high = true; steps++; last = millis(); }
@@ -1398,6 +1558,14 @@ void setup() {
   owner = prefs.getString("owner", "");
   memo = prefs.getString("memo", "");
   played = prefs.getInt("played", 0);
+  face = prefs.getInt("face", 0);
+  happy = prefs.getInt("happy", 60);
+  goldLat = prefs.getDouble("gla", 0);
+  goldLng = prefs.getDouble("gln", 0);
+  for (int i = 0; i < 3; i++) {
+    streak[i] = prefs.getInt(("st" + String(i)).c_str(), 0);
+    habitDay[i] = prefs.getLong(("hd" + String(i)).c_str(), 0);
+  }
   bestMaze = prefs.getInt("fast", 0);
   timerMin = prefs.getInt("tmin", 1);
   song = constrain(prefs.getInt("song", 0), 0, SONG_COUNT - 1);
@@ -1452,6 +1620,10 @@ void loop() {
   static bool hadFix = false;
   if (gps.location.isValid() && !hadFix) play(3500, 400);   // found!
   hadFix = gps.location.isValid();
+
+  if (sosOn && app != HELP) { sosOn = false; light = 0; }
+  static unsigned long sosBeep = 0;
+  if (sosOn && millis() - sosBeep > 500) { sosBeep = millis(); tone(BUZZER, 3000, 250); }
 
   static unsigned long beatAt = 0;
   if (beating && app != METRO) beating = false;
