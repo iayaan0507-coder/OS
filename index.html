@@ -24,6 +24,8 @@ select,input{font-size:22px;padding:10px;border:0;border-radius:12px;margin:6px;
 <div class="card" id="apps"><h2>Games and tools</h2></div>
 <div class="card"><h2>Jukebox</h2><select id="songs"></select><br><button onclick="send('song:'+songs.value)">&#9654; Play</button><button onclick="send('stop')">Stop</button></div>
 <div class="card"><h2>Quick timer</h2><button onclick="send('timer:1')">1 min</button><button onclick="send('timer:5')">5 min</button><button onclick="send('timer:10')">10 min</button><button onclick="send('timer:25')">25 min</button></div>
+<div class="card"><h2>Saved on watch</h2><input id="who" maxlength="18" placeholder="Your name"><button onclick="send('name:'+who.value)">Save name</button><br>
+<input id="nt" maxlength="55" placeholder="Note or reminder"><button onclick="send('note:'+nt.value)">Save note</button><br><button onclick="send('open:44')">Settings</button><button onclick="send('open:43')">Save place</button><button onclick="send('open:46')">Arrow guide</button></div>
 <div class="card"><h2>Message</h2><input id="msg" maxlength="55" placeholder="Say something">
 <button onclick="send('msg:'+msg.value)">Send</button><br><button onclick="send('find')">&#128276; Find my watch</button></div>
 <div class="card"><h2>Light</h2><input type="color" id="col" value="#ff0088" oninput="colour=this.value"><button onclick="send('rgb:'+col.value.slice(1))">On</button><button onclick="send('rgboff')">Off</button></div>
@@ -33,7 +35,7 @@ const ID=n=>'7b1e000'+n+'-5c2a-4f6e-9a3d-1c2b3a4d5e6f';
 let cmd,stat,queue=Promise.resolve(),timer,colour;
 for(let i=0;i<14;i++){let b=document.createElement('div'),s=20+Math.random()*90;b.className='bubble';
 b.style.cssText=`width:${s}px;height:${s}px;left:${Math.random()*90}%;animation-duration:${8+Math.random()*12}s;animation-delay:-${Math.random()*12}s`;document.body.prepend(b)}
-[[23,'Space Flight'],[2,'Car Dodge'],[27,'Flappy 3D'],[0,'Snake'],[24,'High Scores'],[22,'Music'],[25,'GPS Info'],[26,'Compass'],[21,'3D Cube'],[29,'Tilt Ball'],[30,'Speedometer'],[31,'Breathe'],[32,'GPS Finder'],[33,'Calendar'],[34,'Focus 25'],[35,'Magic Ball'],[11,'My Map'],[12,'World Clock'],[37,'Sync Time'],[38,'Moon Phase'],[39,'Metronome'],[4,'Alarm'],[5,'Stopwatch'],[6,'Timer']]
+[[23,'Space Flight'],[2,'Car Dodge'],[27,'Flappy 3D'],[0,'Snake'],[29,'Tilt Ball'],[41,'Tilt Maze'],[24,'High Scores'],[22,'Music'],[32,'GPS Finder'],[11,'My Map'],[12,'World Clock'],[37,'Sync Time'],[4,'Alarm'],[5,'Stopwatch'],[6,'Timer']]
 .forEach(([id,name])=>{let b=document.createElement('button');b.textContent=name;b.onclick=()=>send('open:'+id);apps.appendChild(b)});
 ['Happy Birthday','Jingle Bells','Fur Elise','Ode to Joy','Twinkle Twinkle',"Mary's Lamb",'Frere Jacques','London Bridge','Row Your Boat','Merry Christmas','Old MacDonald','Yankee Doodle','Silent Night','Amazing Grace','When the Saints']
 .forEach((n,i)=>songs.add(new Option((i+1)+'. '+n,i)));
@@ -41,7 +43,11 @@ function syncTime(){const d=new Date();send('time:'+Math.floor(d/1000-d.getTimez
 function run(job){queue=queue.then(job).catch(e=>info.textContent='Problem: '+e.message);return queue}
 function send(t){if(!cmd){info.textContent='Press Connect first';return}run(()=>cmd.writeValue(new TextEncoder().encode(t)))}
 function alarmSet(on){send('alarm:'+al.value+':'+on)}
+let audio;
+function ringPhone(){if(navigator.vibrate)navigator.vibrate([400,100,400]);
+ [0,.3,.6].forEach(t=>{const o=audio.createOscillator();o.type='square';o.frequency.value=2000;o.connect(audio.destination);o.start(audio.currentTime+t);o.stop(audio.currentTime+t+.2)})}
 async function connect(){
+ audio=audio||new AudioContext();
  if(!navigator.bluetooth){info.textContent='Use Chrome or Edge on a laptop or Android phone';return}
  try{
   const pin=prompt('Watch PIN');
@@ -50,7 +56,7 @@ async function connect(){
   cmd=await service.getCharacteristic(ID(2));stat=await service.getCharacteristic(ID(3));
   send('pin:'+pin);
   const d=new Date();send('time:'+Math.floor(d/1000-d.getTimezoneOffset()*60));
-  clearInterval(timer);timer=setInterval(()=>run(async()=>info.textContent=new TextDecoder().decode(await stat.readValue())),1500);
+  clearInterval(timer);timer=setInterval(()=>run(async()=>{const text=new TextDecoder().decode(await stat.readValue());info.textContent=text;if(text.includes('RING PHONE'))ringPhone()}),1500);
   dev.addEventListener('gattserverdisconnected',()=>{clearInterval(timer);cmd=null;info.textContent='Disconnected'});
  }catch(e){info.textContent='Could not connect: '+e.message}
 }
