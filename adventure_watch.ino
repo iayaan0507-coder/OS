@@ -27,11 +27,11 @@ Preferences prefs;
 const char *ITEMS[] = {"Snake", "Pong", "Car Dodge", "Reaction", "Alarm",
   "Stopwatch", "Timer", "Set Time", "Steps", "GPS Speed", "Trip", "My Map",
   "World Clock", "Level", "Counter", "Dice", "Coin Toss", "Torch", "Disco",
-  "SOS Light", "Screen Flip", "3D Cube", "Music", "Space Flight", "High Scores", "GPS Info", "Compass", "Flappy 3D", "Controls", "Tilt Ball", "Speedometer", "Breathe", "GPS Finder", "Calendar", "Focus 25", "Magic Ball", "Water", "Sync Time", "Moon Phase", "Metronome"};
+  "SOS Light", "Screen Flip", "3D Cube", "Music", "Space Flight", "High Scores", "GPS Info", "Compass", "Flappy 3D", "Controls", "Tilt Ball", "Speedometer", "Breathe", "GPS Finder", "Calendar", "Focus 25", "Magic Ball", "Water", "Sync Time", "Moon Phase", "Metronome", "Tilt Setup", "Tilt Maze", "Find Phone", "Save Place", "Settings", "My Note", "Arrow Guide"};
 enum { SNAKE, PONG, DODGE, REACT, ALARM, STOPW, TIMER, SETTIME, STEPS, SPEED,
-  TRIP, HOME, WORLD, LEVEL, COUNTER, DICE, COIN, TORCH, DISCO, SOS, FLIP, CUBE, MUSIC, SPACE, SCORES, GPSINFO, COMPASS, FLAPPY, CTRL, BALL, SPEEDO, BREATHE, GPSFIND, CALENDAR, FOCUS, MAGIC, WATER, SYNC, MOON, METRO, COUNT };
-const int SHOW[] = {SPACE, DODGE, FLAPPY, SNAKE, BALL, SPEEDO, BREATHE, GPSFIND, CALENDAR, FOCUS, MAGIC, HOME, WORLD, SYNC, MOON, METRO, SCORES, MUSIC, GPSINFO,
-                    COMPASS, CUBE, ALARM, STOPW, TIMER};
+  TRIP, HOME, WORLD, LEVEL, COUNTER, DICE, COIN, TORCH, DISCO, SOS, FLIP, CUBE, MUSIC, SPACE, SCORES, GPSINFO, COMPASS, FLAPPY, CTRL, BALL, SPEEDO, BREATHE, GPSFIND, CALENDAR, FOCUS, MAGIC, WATER, SYNC, MOON, METRO, TILTSET, MAZE, PHONE, PLACES, SETTINGS, NOTE, ARROW, COUNT };
+const int SHOW[] = {SPACE, DODGE, FLAPPY, SNAKE, BALL, MAZE, SCORES, MUSIC, GPSFIND,
+                    HOME, ARROW, PLACES, WORLD, NOTE, SETTINGS, SYNC, ALARM, STOPW, TIMER, PHONE, TILTSET};
 const int SHOWN = sizeof(SHOW) / sizeof(SHOW[0]);
 const int CLOCK = -2, MENU = -1;
 
@@ -51,6 +51,16 @@ float baseTX, baseTY;
 int best[COUNT] = {0};
 float ballX, ballY, goalX, goalY, topSpeed = 0;
 unsigned long ballStart = 0;
+float raw[3] = {0, 0, 1}, level[3];
+int axisX = 1, axisY = 0, signX = 1, signY = 1;
+uint8_t wall[16][6];                  // 1 = wall on right, 2 = wall below
+float mazeX, mazeY;
+unsigned long phoneUntil = 0;
+const char *PLACE[] = {"Home", "School", "Friend"};
+double placeLat[3], placeLng[3];
+int place = 0, setting = 0, bright = 2, played = 0, bestMaze = 0;
+String owner, memo;
+unsigned long mazeStart = 0, savedAt = 0;
 bool gpsOn = true, beating = false;
 unsigned long gpsSince = 0, focusEnd = 0, syncedAt = 0;
 int monthShift = 0, answer = 0, bpmSet = 100;
@@ -113,6 +123,8 @@ void IRAM_ATTR onTurn() {
   }
 }
 
+bool soundOn = true;
+void play(int f, int d) { if (soundOn) tone(BUZZER, f, d); }
 int wrap(int v, int n) { return ((v % n) + n) % n; }
 DateTime nowT() { return DateTime(baseUnix + (millis() - baseMs) / 1000); }
 void setClock(DateTime t) {
@@ -128,7 +140,7 @@ void applyScreen() {
 
 void newFood() { fx = random(0, 31); fy = random(0, 13); }
 
-bool isGame(int a) { return (a >= 0 && a <= DODGE) || a == SPACE || a == FLAPPY || a == BALL; }
+bool isGame(int a) { return (a >= 0 && a <= DODGE) || a == SPACE || a == FLAPPY || a == BALL || a == MAZE; }
 void newRock() {                       // aimed near the ship
   rockX = constrain(shipX + random(-20, 21), -45, 45);
   rockY = constrain(shipY + random(-8, 9), -16, 16);
@@ -204,13 +216,13 @@ void startup() {
     oled.drawCircle(64, 32, i % 20 * 3);
     oled.sendBuffer();
     wheel(170 + i, i * 3);
-    if (i % 10 == 0) tone(BUZZER, 600 + i * 20, 60);
+    if (i % 10 == 0) play(600 + i * 20, 60);
   }
   float y = -20, v = 0;
   for (int i = 0; i < 50; i++) {                  // the berry drops and bounces
     v += 1.6;
     y += v;
-    if (y > 30) { y = 30; v = -v * 0.6; if (v < -2) tone(BUZZER, 900, 40); }
+    if (y > 30) { y = 30; v = -v * 0.6; if (v < -2) play(900, 40); }
     oled.clearBuffer();
     oled.drawEllipse(64, 50, 6 + y / 3 > 0 ? 6 + y / 3 : 1, 2);
     shadedBerry(64, y, 17);
@@ -232,7 +244,7 @@ void startup() {
     center("Bloomberry OS", max(60, 78 - i));
     oled.sendBuffer();
     wheel(170 + i * 3, 120);
-    if (i % 10 == 0) tone(BUZZER, 1000 + i * 40, 120);
+    if (i % 10 == 0) play(1000 + i * 40, 120);
     delay(40);
   }
   delay(900);
@@ -241,7 +253,39 @@ void startup() {
 
 void newGoal() { goalX = random(10, 118); goalY = random(20, 56); }
 
+// carve a new random maze, 16 x 6 squares
+void newMaze() {
+  bool seen[16][6] = {};
+  int stack[96], top = 0;
+  for (int x = 0; x < 16; x++)
+    for (int y = 0; y < 6; y++) wall[x][y] = 3;
+  seen[0][0] = true;
+  stack[top++] = 0;
+  while (top) {
+    int x = stack[top - 1] % 16, y = stack[top - 1] / 16;
+    int next[4], n = 0;
+    if (x < 15 && !seen[x + 1][y]) next[n++] = 0;
+    if (y < 5 && !seen[x][y + 1]) next[n++] = 1;
+    if (x > 0 && !seen[x - 1][y]) next[n++] = 2;
+    if (y > 0 && !seen[x][y - 1]) next[n++] = 3;
+    if (!n) { top--; continue; }
+    int d = next[random(n)];
+    int nx = x + (d == 0) - (d == 2), ny = y + (d == 1) - (d == 3);
+    if (d == 0) wall[x][y] &= ~1;
+    if (d == 1) wall[x][y] &= ~2;
+    if (d == 2) wall[nx][ny] &= ~1;
+    if (d == 3) wall[nx][ny] &= ~2;
+    seen[nx][ny] = true;
+    stack[top++] = ny * 16 + nx;
+  }
+  mazeX = 4;
+  mazeY = 4;
+}
+
 void startGame() {
+  prefs.putInt("played", ++played);
+  mazeStart = millis();
+  if (app == MAZE) { newMaze(); ballStart = millis(); }
   if (app == BALL) { ballX = 64; ballY = 38; newGoal(); ballStart = millis(); }
   over = false;
   score = 0;
@@ -282,8 +326,55 @@ bool syncFromGps() {
   setClock(utc + TimeSpan(0, 5, 30, 0));
   netOk = true;
   syncedAt = millis();
-  tone(BUZZER, 3000, 150);
+  play(3000, 150);
   return true;
+}
+
+// which sensor direction changed most since "level"?
+bool learn(int &axis, int &sign, int skip) {
+  int best_ = -1;
+  float most = 0.25;                     // must tilt clearly
+  for (int i = 0; i < 3; i++)
+    if (i != skip && fabs(raw[i] - level[i]) > most) {
+      most = fabs(raw[i] - level[i]);
+      best_ = i;
+    }
+  if (best_ < 0) return false;
+  axis = best_;
+  sign = raw[best_] > level[best_] ? 1 : -1;
+  return true;
+}
+
+void tiltSetupPress() {
+  if (step_ == 0) {
+    for (int i = 0; i < 3; i++) level[i] = raw[i];
+    step_ = 1;
+  } else if (step_ == 1) {
+    if (learn(axisX, signX, -1)) step_ = 2;
+  } else if (step_ == 2) {
+    if (learn(axisY, signY, axisX)) {
+      step_ = 3;
+      prefs.putInt("ax", axisX);
+      prefs.putInt("ay", axisY);
+      prefs.putInt("sx", signX);
+      prefs.putInt("sy", signY);
+    }
+  } else app = MENU;
+}
+
+void applyBright() {
+  const int level[] = {1, 90, 255};
+  oled.setContrast(level[bright]);
+}
+
+void savePlace() {
+  if (!gps.location.isValid()) return;
+  placeLat[place] = gps.location.lat();
+  placeLng[place] = gps.location.lng();
+  prefs.putDouble(("la" + String(place)).c_str(), placeLat[place]);
+  prefs.putDouble(("ln" + String(place)).c_str(), placeLng[place]);
+  savedAt = millis();
+  play(3000, 150);
 }
 
 void press() {
@@ -293,9 +384,11 @@ void press() {
   else if (app == FOCUS) focusEnd = focusEnd ? 0 : millis() + 25 * 60000UL;
   else if (app == MAGIC) answer = random(6);
   else if (app == SYNC) syncFromGps();
+  else if (app == TILTSET) tiltSetupPress();
+  else if (app == PHONE) phoneUntil = millis() < phoneUntil ? 0 : millis() + 15000;
   else if (app == METRO) beating = !beating;
   
-  else if (app == MUSIC) note = note < 0 ? 0 : -1;
+  else if (app == MUSIC) { note = note < 0 ? 0 : -1; prefs.putInt("song", song); }
   else if (app == CUBE) openApp(CUBE);       // press = re-centre
   else if (app == FLAPPY && !over) birdV = -3.2;
   else if (isGame(app)) { if (over) startGame(); }
@@ -325,11 +418,12 @@ void press() {
     else swStart = millis();
     swRun = !swRun;
   }
-  else if (app == TIMER) { tmRun = !tmRun; tmEnd = millis() + timerMin * 60000UL; }
-  else if (app == HOME && gps.location.isValid()) {
-    homeLat = gps.location.lat(); homeLng = gps.location.lng();
-    prefs.putDouble("lat", homeLat);
-    prefs.putDouble("lng", homeLng);
+  else if (app == TIMER) { prefs.putInt("tmin", timerMin); tmRun = !tmRun; tmEnd = millis() + timerMin * 60000UL; }
+  else if (app == HOME || app == ARROW) place = (place + 1) % 3;
+  else if (app == PLACES) savePlace();
+  else if (app == SETTINGS) {
+    if (setting == 0) { soundOn = !soundOn; prefs.putBool("snd", soundOn); }
+    else { bright = (bright + 1) % 3; prefs.putInt("bri", bright); applyBright(); }
   }
   else if (app == COUNTER) counter++;
   else if (app == DICE) dice = random(1, 7);
@@ -344,6 +438,8 @@ void turned(int t) {
   if (app == CLOCK) app = MENU;
   else if (app == MENU) { sel = wrap(sel + t, SHOWN); slide = t > 0 ? 16 : -16; }
   else if (app == CALENDAR) monthShift = constrain(monthShift + t, -12, 12);
+  else if (app == PLACES) place = wrap(place + t, 3);
+  else if (app == SETTINGS) setting = wrap(setting + t, 2);
   else if (app == HOME) zoom = constrain(zoom + t, 0, 5);
   else if (app == MUSIC) { song = wrap(song + t, SONG_COUNT); note = -1; }
   else if (app == GPSINFO) step_ = wrap(step_ + t, 3);
@@ -386,7 +482,7 @@ void readControls() {
     was = b;
     if (b == LOW) {
       held = false;
-      tone(BUZZER, 2500, 30);
+      play(2500, 30);
       if (ringing) { ringing = false; held = true; }
       else if (app == REACT || (app == FLAPPY && !over)) { press(); held = true; }
     } else if (!held) press();
@@ -428,7 +524,7 @@ void updateGame() {
     sx[0] = x; sy[0] = y;
     if (x == fx && y == fy) {
       if (len < 99) { sx[len] = sx[len-1]; sy[len] = sy[len-1]; len++; }
-      score++; tone(BUZZER, 3000, 40);
+      score++; play(3000, 40);
       bool onBody = true;
       while (onBody) {
         newFood();
@@ -441,7 +537,7 @@ void updateGame() {
     if (bx <= 0 || bx >= 126) vx = -vx;
     if (by <= 12) vy = fabs(vy);
     if (by >= 58 && vy > 0) {
-      if (bx >= pad - 2 && bx <= pad + 28) { vy = -vy; score++; tone(BUZZER, 3000, 30); }
+      if (bx >= pad - 2 && bx <= pad + 28) { vy = -vy; score++; play(3000, 30); }
       else over = true;
     }
   } else if (app == SPACE) {
@@ -450,13 +546,33 @@ void updateGame() {
       if (fabs(rockX - shipX) < 13 && fabs(rockY - shipY) < 10) over = true;
       else { score++; newRock(); }
     }
+  } else if (app == MAZE) {             // solve as many as you can in 60 s
+    float dx = constrain((tiltX - baseTX) * TILT_X * 7, -2.0f, 2.0f);
+    float dy = constrain((tiltY - baseTY) * TILT_Y * 7, -2.0f, 2.0f);
+    int cx = mazeX / 8, cy = mazeY / 8;
+    float nx = mazeX + dx;
+    if (wall[cx][cy] & 1) nx = min(nx, cx * 8 + 5.0f);
+    if (cx == 0 || (wall[cx - 1][cy] & 1)) nx = max(nx, cx * 8 + 3.0f);
+    mazeX = nx;
+    cx = mazeX / 8;
+    float ny = mazeY + dy;
+    if (wall[cx][cy] & 2) ny = min(ny, cy * 8 + 5.0f);
+    if (cy == 0 || (wall[cx][cy - 1] & 2)) ny = max(ny, cy * 8 + 3.0f);
+    mazeY = ny;
+    if (mazeX >= 120 && mazeY >= 40) {
+      int secs = max(1L, (long)((millis() - mazeStart) / 1000));
+      if (!bestMaze || secs < bestMaze) { bestMaze = secs; prefs.putInt("fast", secs); }
+      mazeStart = millis();
+      score++; newMaze(); play(3000, 150);
+    }
+    if (millis() - ballStart > 60000) over = true;
   } else if (app == BALL) {             // roll into targets for 30 seconds
     ballX = constrain(ballX + (tiltX - baseTX) * TILT_X * 12, 4, 123);
     ballY = constrain(ballY + (tiltY - baseTY) * TILT_Y * 12, 16, 59);
     if (fabs(ballX - goalX) < 6 && fabs(ballY - goalY) < 6) {
       score++;
       newGoal();
-      tone(BUZZER, 3000, 40);
+      play(3000, 40);
     }
     if (millis() - ballStart > 30000) over = true;
   } else if (app == FLAPPY) {
@@ -471,7 +587,7 @@ void updateGame() {
     if (carY > 44 && carY < 64 && carLane == lane) over = true;
     if (carY >= 64) { carY = 10; carLane = random(3); score++; }
   }
-  if (over) { overAt = millis(); saveBest(); tone(BUZZER, 200, 400); }
+  if (over) { overAt = millis(); saveBest(); play(200, 400); }
 }
 
 void center(const char *s, int y) {
@@ -508,30 +624,45 @@ void house(int x, int y) {
   oled.drawBox(x - 3, y - 1, 7, 6);
 }
 
-// north is up, you are in the middle
+// north is up, you are in the middle, rings show distance
 void drawMap() {
-  char t[24];
-  snprintf(t, sizeof(t), "%dm", ZOOM[zoom]);
+  char t[28];
+  snprintf(t, sizeof(t), "Edge = %dm", ZOOM[zoom]);
   oled.drawStr(0, 9, t);
-  oled.drawStr(0, 63, "N^");
-  oled.drawCircle(64, 32, 31);
-  oled.drawCircle(64, 32, 16);
-  oled.drawDisc(64, 32, 2);
-  if (!gps.location.isValid()) { oled.drawStr(0, 36, gpsOn ? "No GPS" : "GPS OFF"); return; }
+  oled.drawStr(100, 9, "N ^");
+  if (!gps.location.isValid()) {
+    center(gpsOn ? "Waiting for GPS" : "GPS is OFF", 32);
+    center("Go under open sky", 46);
+    return;
+  }
   double la = gps.location.lat(), ln = gps.location.lng();
-  float scale = 31.0 / ZOOM[zoom];
-  for (int i = 0; i < trailN; i++) {
+  float scale = 24.0 / ZOOM[zoom];
+  oled.drawCircle(40, 37, 24);
+  oled.drawCircle(40, 37, 12);
+  oled.drawTriangle(40, 33, 37, 40, 43, 40);          // you
+  for (int i = 0; i < trailN; i++) {                  // where you walked
     double d = TinyGPSPlus::distanceBetween(la, ln, trailLat[i], trailLng[i]) * scale;
     double c = radians(TinyGPSPlus::courseTo(la, ln, trailLat[i], trailLng[i]));
-    if (d < 31) oled.drawPixel(64 + d * sin(c), 32 - d * cos(c));
+    if (d < 24) oled.drawPixel(40 + d * sin(c), 37 - d * cos(c));
   }
-  if (homeLat == 0) { oled.drawStr(98, 63, "Press"); return; }
-  double m = TinyGPSPlus::distanceBetween(la, ln, homeLat, homeLng);
-  double c = radians(TinyGPSPlus::courseTo(la, ln, homeLat, homeLng));
-  double d = min(m * scale, 27.0);
-  house(64 + d * sin(c), 32 - d * cos(c));
-  snprintf(t, sizeof(t), "%.0fm", m);
-  oled.drawStr(98, 63, t);
+  for (int i = 0; i < 3; i++) {                       // saved places
+    if (placeLat[i] == 0) continue;
+    double d = TinyGPSPlus::distanceBetween(la, ln, placeLat[i], placeLng[i]) * scale;
+    double c = radians(TinyGPSPlus::courseTo(la, ln, placeLat[i], placeLng[i]));
+    d = min(d, 22.0);
+    char letter[2] = {PLACE[i][0], 0};
+    oled.drawStr(37 + d * sin(c), 41 - d * cos(c), letter);
+  }
+  oled.drawStr(72, 24, PLACE[place]);
+  if (placeLat[place] == 0) oled.drawStr(72, 37, "not saved");
+  else {
+    double m = TinyGPSPlus::distanceBetween(la, ln, placeLat[place], placeLng[place]);
+    snprintf(t, sizeof(t), m < 1000 ? "%.0f m" : "%.1f km", m < 1000 ? m : m / 1000);
+    oled.drawStr(72, 37, t);
+    oled.drawStr(72, 50, TinyGPSPlus::cardinal(
+                 TinyGPSPlus::courseTo(la, ln, placeLat[place], placeLng[place])));
+  }
+  oled.drawStr(72, 63, "Turn:zoom");
 }
 
 // car seen from behind: body, roof, rear window, lights, wheels
@@ -566,15 +697,15 @@ void asteroid(int x, int y, float size, float turn) {
 
 // starfighter seen from behind, with flickering engines
 void ship(int x, int y) {
-  oled.drawTriangle(x, y - 7, x - 4, y + 3, x + 4, y + 3);      // body
-  oled.drawLine(x - 4, y, x - 15, y + 5);                       // wings
+  oled.drawTriangle(x, y - 7, x - 4, y + 3, x + 4, y + 3);
+  oled.drawLine(x - 4, y, x - 15, y + 5);
   oled.drawLine(x - 15, y + 5, x - 4, y + 3);
   oled.drawLine(x + 4, y, x + 15, y + 5);
   oled.drawLine(x + 15, y + 5, x + 4, y + 3);
-  oled.drawVLine(x - 15, y + 1, 5);                             // guns
+  oled.drawVLine(x - 15, y + 1, 5);
   oled.drawVLine(x + 15, y + 1, 5);
   oled.setDrawColor(0);
-  oled.drawDisc(x, y - 1, 1);                                   // cockpit
+  oled.drawDisc(x, y - 1, 1);
   oled.setDrawColor(1);
   int flame = 2 + random(0, 4);
   oled.drawVLine(x - 2, y + 4, flame);
@@ -653,6 +784,17 @@ void draw() {
       float q = rockZ * rockZ;
       asteroid(64 + rockX * q, 36 + rockY * q, 2 + q * 11, millis() / 400.0);
       ship(64 + shipX, 38 + shipY);
+    } else if (app == MAZE) {
+      oled.drawFrame(0, 12, 128, 49);
+      for (int x = 0; x < 16; x++)
+        for (int y = 0; y < 6; y++) {
+          if (wall[x][y] & 1) oled.drawVLine(min(x * 8 + 8, 127), 12 + y * 8, 9);
+          if (wall[x][y] & 2) oled.drawHLine(x * 8, 20 + y * 8, 9);
+        }
+      oled.drawBox(122, 54, 4, 4);                   // exit
+      oled.drawDisc(mazeX, 12 + mazeY, 2);
+      oled.setCursor(112, 9);
+      oled.print(max(0L, 60L - (long)((millis() - ballStart) / 1000)));
     } else if (app == BALL) {
       oled.drawFrame(0, 12, 128, 52);
       oled.drawLine(0, 12, 6, 18);
@@ -722,14 +864,15 @@ void draw() {
   if (app == HOME) { drawMap(); oled.sendBuffer(); return; }
 
   if (app == SCORES) {
-    cube(9, 6, 4, millis() / 300.0, 0.5);
-    cube(119, 6, 4, -millis() / 300.0, 0.5);
-    center("HIGH SCORES", 10);
-    const int g[] = {SPACE, DODGE, FLAPPY, SNAKE, BALL};
-    for (int i = 0; i < 5; i++) {
+    char title[24];
+    snprintf(title, sizeof(title), "PLAYED %d  MAZE %ds", played, bestMaze);
+    center(title, 10);
+    const int g[] = {SPACE, DODGE, FLAPPY, SNAKE, BALL, MAZE};
+    oled.setFont(u8g2_font_5x7_tr);
+    for (int i = 0; i < 6; i++) {
       char line[24];
       snprintf(line, sizeof(line), "%-13s %d", ITEMS[g[i]], best[g[i]]);
-      oled.drawStr(4, 22 + i * 10, line);
+      oled.drawStr(4, 20 + i * 8, line);
     }
     oled.sendBuffer();
     return;
@@ -825,6 +968,75 @@ void draw() {
     center("Ask, then press", 9);
     berry(64, 34, 15, millis() / 500.0);
     center(ANSWERS[answer], 63);
+    oled.sendBuffer();
+    return;
+  }
+  if (app == TILTSET) {
+    const char *ask[] = {"Hold it level", "Tilt RIGHT side down",
+                         "Tilt BOTTOM down", "Saved!"};
+    center("TILT SETUP", 10);
+    center(ask[step_], 32);
+    if (step_ == 1 || step_ == 2) center("keep holding, then", 46);
+    center("press the knob", 60);
+    oled.sendBuffer();
+    return;
+  }
+  if (app == PHONE) {
+    center("FIND PHONE", 10);
+    bool ringingPhone = millis() < phoneUntil;
+    center(ringingPhone ? "Calling phone..." : "Press to ring", 36);
+    center("Website must be open", 60);
+    oled.sendBuffer();
+    return;
+  }
+  if (app == ARROW) {            // big arrow to a saved place
+    char t[24];
+    center(PLACE[place], 9);
+    if (!gps.location.isValid()) center(gpsOn ? "Waiting for GPS" : "GPS is OFF", 36);
+    else if (placeLat[place] == 0) center("Not saved yet", 36);
+    else {
+      double la = gps.location.lat(), ln = gps.location.lng();
+      double m = TinyGPSPlus::distanceBetween(la, ln, placeLat[place], placeLng[place]);
+      double c = TinyGPSPlus::courseTo(la, ln, placeLat[place], placeLng[place]);
+      bool walking = gps.course.isValid() && gps.speed.kmph() > 2;
+      if (walking) c -= gps.course.deg();    // point relative to where you walk
+      float a = radians(c), tipX = 64 + 20 * sin(a), tipY = 32 - 20 * cos(a);
+      oled.drawTriangle(tipX, tipY,
+                        64 + 11 * sin(a + 2.4), 32 - 11 * cos(a + 2.4),
+                        64 + 11 * sin(a - 2.4), 32 - 11 * cos(a - 2.4));
+      oled.drawStr(0, 36, walking ? "GO" : "N=up");
+      snprintf(t, sizeof(t), "%.0f m away", m);
+      center(m < 15 ? "You are here!" : t, 63);
+    }
+    oled.sendBuffer();
+    return;
+  }
+  if (app == PLACES) {
+    center("SAVE PLACE", 10);
+    center(PLACE[place], 28);
+    center(millis() - savedAt < 3000 ? "Saved!" : gps.location.isValid()
+           ? "Press to save here" : "Waiting for GPS", 46);
+    center("Turn: choose", 62);
+    oled.sendBuffer();
+    return;
+  }
+  if (app == SETTINGS) {
+    const char *lv[] = {"Low", "Medium", "High"};
+    char t[28];
+    center("SETTINGS", 10);
+    snprintf(t, sizeof(t), "%s Sound: %s", setting == 0 ? ">" : " ", soundOn ? "On" : "Off");
+    oled.drawStr(10, 30, t);
+    snprintf(t, sizeof(t), "%s Screen: %s", setting == 1 ? ">" : " ", lv[bright]);
+    oled.drawStr(10, 44, t);
+    center("Press to change", 62);
+    oled.sendBuffer();
+    return;
+  }
+  if (app == NOTE) {
+    center("MY NOTE", 10);
+    if (!memo.length()) center("Send from website", 36);
+    for (unsigned i = 0; i < memo.length() && i < 60; i += 20)
+      oled.drawStr(4, 28 + i / 20 * 13, memo.substring(i, i + 20).c_str());
     oled.sendBuffer();
     return;
   }
@@ -1008,8 +1220,9 @@ void readMotion() {
     a[i] = v / 16384.0;
   }
   tiltZ += 0.25 * (a[2] - tiltZ);
-  tiltX += 0.25 * (a[0] - tiltX);    // smooth out shaking
-  tiltY += 0.25 * (a[1] - tiltY);
+  for (int i = 0; i < 3; i++) raw[i] += 0.25 * (a[i] - raw[i]);
+  tiltX = signX * raw[axisX];    // smooth out shaking
+  tiltY = signY * raw[axisY];
   float sum = a[0]*a[0] + a[1]*a[1] + a[2]*a[2];
   static bool high = false;
   static unsigned long last = 0;
@@ -1088,7 +1301,7 @@ void runCommand(String c) {
   else if (c.startsWith("msg:")) {
     message = c.substring(4);
     messageAt = millis();
-    tone(BUZZER, 2500, 300);
+    play(2500, 300);
   }
   else if (c == "find") findUntil = millis() + 8000;
   else if (c.startsWith("rgb:")) {
@@ -1104,6 +1317,17 @@ void runCommand(String c) {
   }
   else if (c == "stop") note = -1;
   else if (c == "sync") { openApp(SYNC); syncFromGps(); }
+  else if (c.startsWith("name:")) {
+    owner = c.substring(5, 23);
+    prefs.putString("owner", owner);
+    message = "Name saved";
+    messageAt = millis();
+  }
+  else if (c.startsWith("note:")) {
+    memo = c.substring(5);
+    prefs.putString("memo", memo);
+    openApp(NOTE);
+  }
   else if (c == "gps") { setGps(!gpsOn); openApp(GPSFIND); }
   else if (c.startsWith("timer:")) {
     openApp(TIMER);
@@ -1144,6 +1368,7 @@ void updateStatus() {
   if (gps.location.isValid())
     out += "\nGPS " + String(gps.location.lat(), 5) + ", " + String(gps.location.lng(), 5);
   else out += "\nGPS: no location yet";
+  if (millis() < phoneUntil) out += "\nRING PHONE";
   statusChar->setValue(out.c_str());
 }
 
@@ -1167,10 +1392,30 @@ void setup() {
   homeLng = prefs.getDouble("lng", 0);
   oled.begin();
   applyScreen();
-  oled.setContrast(255);
+  soundOn = prefs.getBool("snd", true);
+  bright = prefs.getInt("bri", 2);
+  applyBright();
+  owner = prefs.getString("owner", "");
+  memo = prefs.getString("memo", "");
+  played = prefs.getInt("played", 0);
+  bestMaze = prefs.getInt("fast", 0);
+  timerMin = prefs.getInt("tmin", 1);
+  song = constrain(prefs.getInt("song", 0), 0, SONG_COUNT - 1);
+  for (int i = 0; i < 3; i++) {
+    placeLat[i] = prefs.getDouble(("la" + String(i)).c_str(), 0);
+    placeLng[i] = prefs.getDouble(("ln" + String(i)).c_str(), 0);
+  }
   for (int g = 0; g < COUNT; g++)
     best[g] = prefs.getInt(("hi" + String(g)).c_str(), 0);
   startup();
+  if (owner.length()) {
+    oled.clearBuffer();
+    oled.setFont(u8g2_font_7x13B_tr);
+    center("Hello", 26);
+    center(owner.c_str(), 46);
+    oled.sendBuffer();
+    delay(1200);
+  }
   startBluetooth();
 
   rtcOk = rtc.begin();
@@ -1186,13 +1431,17 @@ void setup() {
   baseMs = millis();
   if (rtcOk && timeOk) rtc.adjust(start);
   useTilt = false;                       // knob controls
+  axisX = prefs.getInt("ax", 1);
+  axisY = prefs.getInt("ay", 0);
+  signX = prefs.getInt("sx", 1);
+  signY = prefs.getInt("sy", 1);
 
   Wire.beginTransmission(MPU);
   Wire.write(0x6B);
   Wire.write(0);
   Wire.endTransmission();
   Serial1.begin(9600, SERIAL_8N1, GPS_RX, GPS_TX);
-  tone(BUZZER, 2000, 200);
+  play(2000, 200);
 }
 
 void loop() {
@@ -1201,21 +1450,21 @@ void loop() {
     if (gpsOn) gps.encode(c);
   }
   static bool hadFix = false;
-  if (gps.location.isValid() && !hadFix) tone(BUZZER, 3500, 400);   // found!
+  if (gps.location.isValid() && !hadFix) play(3500, 400);   // found!
   hadFix = gps.location.isValid();
 
   static unsigned long beatAt = 0;
   if (beating && app != METRO) beating = false;
   if (beating && millis() - beatAt >= 60000UL / bpmSet) {
     beatAt = millis();
-    tone(BUZZER, 2000, 30);
+    play(2000, 30);
   }
 
   if (focusEnd && millis() >= focusEnd) {
     focusEnd = 0;
     message = "Focus done! Break";
     messageAt = millis();
-    tone(BUZZER, 2500, 800);
+    play(2500, 800);
   }
   char text[64];
   while (xQueueReceive(inbox, text, 0)) runCommand(String(text));
@@ -1238,7 +1487,7 @@ void loop() {
   if (millis() - statusAt > 1000) { statusAt = millis(); updateStatus(); }
   if (millis() < findUntil && millis() - findAt > 300) {
     findAt = millis();
-    tone(BUZZER, 3000, 150);
+    play(3000, 150);
   }
   readControls();
   if (isGame(app)) updateGame();
@@ -1258,7 +1507,7 @@ void loop() {
       if (*songPos == '#') { f *= 1.0595; songPos++; }
       noteFor = (*songPos++ - '0') * 160;
       noteAt = millis();
-      if (f > 0) tone(BUZZER, (int)f, noteFor - 30);
+      if (f > 0) play((int)f, noteFor - 30);
     }
   }
 
@@ -1275,7 +1524,7 @@ void loop() {
   }
 
   if (app == REACT && step_ == 1 && millis() >= goTime) {
-    step_ = 2; goTime = millis(); tone(BUZZER, 3000, 80);
+    step_ = 2; goTime = millis(); play(3000, 80);
   }
   if (tmRun && (long)(millis() - tmEnd) >= 0) { tmRun = false; ringing = true; }
 
@@ -1311,5 +1560,5 @@ void loop() {
     draw();
   }
   static unsigned long beep = 0;
-  if (ringing && millis() - beep > 600) { beep = millis(); tone(BUZZER, 2000, 300); }
+  if (ringing && millis() - beep > 600) { beep = millis(); play(2000, 300); }
 }
